@@ -1,0 +1,70 @@
+# Add dependencies with `uv add <package>` (not by hand), so uv.lock stays in step.
+[project]
+name = "fsr-monitor"
+version = "0.1.0"
+description = "Lab app: reads a force-sensitive resistor (FSR) with an Arduino, shows live plots, records to SQLite and exports to Excel."
+readme = "README.md"
+authors = [
+    { name = "Peter IJsselhof" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "imgui-bundle>=1.93.101",
+    "numpy>=2.5.5",
+    "openpyxl>=3.1.5",
+    "pyserial>=3.5",
+]
+
+[project.scripts]
+fsr-monitor = "fsr_monitor.main:main"
+fsr-monitor-export = "fsr_monitor.export_cli:main"
+
+# Same app without a terminal window (for a desktop shortcut): nothing to close by
+# accident. Logs go to recordings/fsr-monitor.log.
+[project.gui-scripts]
+fsr-monitor-gui = "fsr_monitor.main:main"
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+# Use only Python versions that uv installed itself (`uv python install`), never
+# another installation such as Miniconda: the venv then keeps working when that
+# installation is updated or removed. Version: see .python-version.
+python-preference = "only-managed"
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.7.0",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+    "types-openpyxl>=3.1.5.20261122",
+    "types-pyserial>=3.5.0.20261206",
+]
+
+[tool.pyright]
+typeCheckingMode = "strict"
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.12"
+include = ["src", "tests", "scripts"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes (unused imports, undefined names, ...)
+    "I",   # import sorting
+    "B",   # bugbear (likely bugs)
+    "UP",  # pyupgrade (modern syntax)
+    "SIM", # simplifications
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

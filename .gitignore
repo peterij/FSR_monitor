@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.egg-info/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+
+# Data made by the app (recordings, log), not code
+recordings/
+
+# imgui-bundle writes window settings to "<window title>.ini" in the working folder
+*.ini
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
