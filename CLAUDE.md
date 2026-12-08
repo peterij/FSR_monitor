@@ -724,13 +724,26 @@ edge of the plots is `plot_end(state, now)`):
 - Channels: A0 raw (ADC counts, stored), voltage (V), FSR resistance (Ω; NaN at
   raw = 0). Force (N) via calibration later.
 - Sample rate: 20 Hz (default of both previous apps), mean of all lines per period.
+- Conversion (`calibration.py`, settings in `config.FsrCircuit`):
+  `V = count / 1024 * 5 V` (nominal supply; only for display) and
+  `R_fsr = R_fix * (1024 / count - 1)` (independent of the supply). Mean count 0 =
+  not pressed = resistance NaN. A tiny mean count (one reading of 1 among 50 zeros)
+  gives a huge but finite resistance (~500 MΩ): to be handled in the plots (step 4).
+- Note: the AVR ADC rounds down (count = floor(1024 V / Vref)), so a mean count is
+  on average 0.5 too low; negligible at high counts (0.07 % at 700), ~5 % in
+  resistance at count 10. Not corrected (the raw count is stored; can be added
+  later if the calibration shows it matters).
+- No Zero (tare) yet (step 2 decision): voltage and resistance have a natural zero;
+  a zero only matters for force and comes with the force calibration.
+- Fake device (`devices/fake.py`): a smooth 4 s press every 10 s up to 10 N, 0 in
+  between; true conductance `G = 2e-5 S * F^1.1` (1 N → 50 kΩ, 10 N → ~4 kΩ), whole
+  counts rounded down with 0.5 count noise, 1000 raw readings/s.
 
 ## Open questions (ask the user when you reach them)
 
 - FSR model (e.g. Interlink 402) and expected force range? (axis ranges, calibration
   references, whether 10 kΩ is a good divider value)
 - How long do experiments last? (Excel strategy; > 1 day = one row per second)
-- Zero (tare) button: useful for an FSR, or leave it out until the force calibration?
 - Which plots and left-panel values: voltage and resistance (and conductance 1/R,
   which is closer to linear in force)? Resistance on a log axis?
 - Firmware send rate: every `analogRead` (~9000/s, may exceed 500000 baud) or a fixed
