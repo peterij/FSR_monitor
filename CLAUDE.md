@@ -747,7 +747,41 @@ edge of the plots is `plot_end(state, now)`):
   conductance. Y-axis slider limits: voltage 0–5 V, conductance 0–102400 µS (count
   1023 with 10 kΩ; typical use is 0 to a few hundred µS, so a manual range sits at
   the bottom of the slider).
-- `main` refuses to start without `--fake` until the real device exists (step 8).
+- Firmware (step 8, `firmware/fsr_monitor/fsr_monitor.ino`, version 1; user's
+  decision: fixed **1000 readings/s**, timed with `micros()`, schedule advances by
+  one period): `analogRead(A0)` (reference AVcc = default) and `Serial.println` of
+  the count; start-up line `# fsr_monitor firmware 1: A0 every 1000 us, ...`. A line
+  takes 0.12 ms at 500000 baud, so the link is ~12 % busy. Expected: ~50 raw
+  readings per 20 Hz sample.
+- Real device (`devices/arduino.py`): Baro Pressure's serial code; parser accepts
+  only the digits of a whole number 0–1023 (`parse_reading`), rejects everything
+  else. No "above specified range" warning (the ADC cannot exceed 1023).
+  `fsr-monitor` without `--fake` uses it.
+- `scripts/check_arduino.py`: ports; raw stream with the FSR untouched (rate,
+  unreadable lines, counts; 0 expected at rest); 20 Hz samples while the user
+  presses (readings per sample, noise, range in V/kΩ/µS, time in `read()`);
+  `--watch SECONDS` unplug/replug with the real worker.
+- First hardware run (2026-12-08, Uno on COM9, VID 2341):
+  - Measured: 994–1003 raw readings/s, 50 per sample (41–62), 0 unreadable lines,
+    `read()` 0.1–1.3 ms. Unplug noticed within 0.5 s (ClearCommError →
+    RECONNECTING), logged once per outage, back at 20 samples/s after replug.
+  - Found: with the FSR untouched A0 read 0 (39 %), 1023 (21 %) and everything in
+    between (sd 429 counts); pressed samples never reached 0 and jumped ~73 counts
+    between samples; max 1022 counts = 20 Ω, impossible for an FSR. A0 floats: the
+    10 kΩ to GND was not connected. Asked the user to check the wiring.
+    `check_arduino.py` now prints a wiring verdict (untouched: >1 % of readings
+    above 2 counts = floating).
+  - Found: the script's first rate (840/s) counted from an old reading waiting in
+    the port, so the Uno's 1.6 s restart was in the duration; now it counts from
+    the first reading after the start-up line.
+- Second hardware run (2026-12-08, wiring fixed): 999.1 raw readings/s, 0
+  unreadable lines; untouched: all 9991 readings exactly 0 (no noise at rest).
+  Pressed by hand: max 370 counts = 1.81 V = 17.7 kΩ = 57 µS; lightest touch
+  0.5 counts (20 MΩ); 49.9 readings per sample (29–69: PC timing of the sample
+  boundary, mean exact); `read()` 0.1–2.8 ms. Noise per sample not yet measured
+  (needs a constant weight, not a hand). Hand presses use only ~1/3 of the ADC
+  range: a larger fixed resistor would give more resolution at light force;
+  decide with the FSR model and force range (calibration).
 - Step 5 (calibration dialog) skipped for now: force comes later (user's decision).
 - Recording (step 6): `samples` columns `t_unix, t_elapsed, adc_counts, n_raw,
   voltage_v, resistance_ohm, conductance_us` (NaN → NULL). Metadata: start time,
@@ -777,7 +811,5 @@ edge of the plots is `plot_end(state, now)`):
 
 - FSR model (e.g. Interlink 402) and expected force range? (axis ranges, calibration
   references, whether 10 kΩ is a good divider value)
-- Firmware send rate: every `analogRead` (~9000/s, may exceed 500000 baud) or a fixed
-  rate such as 1 kHz? Measure in step 8.
 - Calibration fit for force (step 5 or later): which model (e.g. power law
   F = a·G^b, or a polynomial in G)?

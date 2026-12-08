@@ -10,10 +10,9 @@ import threading
 import time
 from pathlib import Path
 
-import pytest
-
 from fsr_monitor.app_logging import log_file_path
 from fsr_monitor.config import AcquisitionSettings, Config, FsrCircuit
+from fsr_monitor.devices.arduino import ArduinoDevice
 from fsr_monitor.devices.fake import FakeFsrDevice
 from fsr_monitor.main import device_factory
 from fsr_monitor.models import (
@@ -75,14 +74,14 @@ def test_no_samples_lost_while_the_gui_does_not_read(tmp_path: Path) -> None:
     assert max(gaps) < 0.06  # no hole in the data
 
 
-def test_fake_factory_from_main_is_picklable() -> None:
+def test_factory_from_main_is_picklable_and_does_not_open_the_device() -> None:
     factory = device_factory(Config(), fake=True)
     assert isinstance(pickle.loads(pickle.dumps(factory))(), FakeFsrDevice)
-
-
-def test_real_device_is_not_there_yet() -> None:
-    with pytest.raises(NotImplementedError):
-        device_factory(Config(), fake=False)
+    real = device_factory(Config(), fake=False)
+    device = pickle.loads(pickle.dumps(real))()  # creating it opens nothing
+    assert isinstance(device, ArduinoDevice)
+    assert device.read() is None  # not opened
+    device.close()
 
 
 def test_stop_or_orphaned() -> None:

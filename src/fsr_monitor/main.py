@@ -12,6 +12,7 @@ from importlib.metadata import version
 
 from fsr_monitor.app_logging import log_file_path, setup_logging
 from fsr_monitor.config import APP_ID, Config
+from fsr_monitor.devices.arduino import ArduinoDevice
 from fsr_monitor.devices.base import FsrDevice
 from fsr_monitor.devices.fake import FakeFsrDevice
 from fsr_monitor.gui.app import run_gui
@@ -30,10 +31,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--exit-after", type=float, default=None, metavar="SECONDS", help=argparse.SUPPRESS
     )
-    args = parser.parse_args(argv)
-    if not args.fake:
-        parser.error("the real Arduino is not supported yet (step 8); use --fake")
-    return args
+    return parser.parse_args(argv)
 
 
 def device_factory(config: Config, fake: bool) -> Callable[[], FsrDevice]:
@@ -42,7 +40,7 @@ def device_factory(config: Config, fake: bool) -> Callable[[], FsrDevice]:
         return functools.partial(
             FakeFsrDevice, circuit=config.circuit, period_s=config.acquisition.period_s
         )
-    raise NotImplementedError("the real Arduino device is added in step 8")
+    return functools.partial(ArduinoDevice, config.serial)
 
 
 def main(argv: list[str] | None = None) -> None:
