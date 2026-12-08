@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from fsr_monitor.calibration import make_sample, resistance_ohm, voltage_v
+from fsr_monitor.calibration import conductance_us, make_sample, resistance_ohm, voltage_v
 from fsr_monitor.config import FsrCircuit
 from fsr_monitor.models import FsrReading
 
@@ -55,9 +55,24 @@ def test_make_sample() -> None:
     assert sample.n_raw == 50
     assert sample.voltage_v == pytest.approx(2.5)
     assert sample.resistance_ohm == pytest.approx(10_000.0)
+    assert sample.conductance_us == pytest.approx(100.0)
 
 
 def test_make_sample_not_pressed() -> None:
     sample = make_sample(1.7e9, FsrReading(adc_counts=0.0, n_raw=50), CIRCUIT)
     assert sample.voltage_v == 0.0
     assert math.isnan(sample.resistance_ohm)
+    assert sample.conductance_us == 0.0
+
+
+def test_conductance_is_one_over_resistance() -> None:
+    for counts in (1.0, 100.0, 512.0, 1000.0, 1023.0):
+        expected = 1e6 / resistance_ohm(counts, CIRCUIT)
+        assert conductance_us(counts, CIRCUIT) == pytest.approx(expected)
+
+
+def test_conductance_zero_when_not_touched_and_nan_when_impossible() -> None:
+    assert conductance_us(0.0, CIRCUIT) == 0.0
+    assert math.isnan(conductance_us(1024.0, CIRCUIT))
+    assert math.isnan(conductance_us(-1.0, CIRCUIT))
+    assert math.isnan(conductance_us(math.nan, CIRCUIT))

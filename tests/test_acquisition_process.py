@@ -1,0 +1,128 @@
+"""Tests with a real child process (spawn) and the fake device. Slower (~1 s each)."""
+
+import contextlib
+import functools
+import pickle
+import queue
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from fsr_monitor.app_logging import log_file_path
+from fsr_monitor.config import AcquisitionSettings, Config, FsrCircuit
+from fsr_monitor.devices.fake import FakeFsrDevice
+from fsr_monitor.main import device_factory
+from fsr_monitor.models import AppMessage, DeviceStatus, Sample, StatusChanged
+from fsr_monitor.workers.acquisition_process import AcquisitionProcess, StopOrOrphaned
+
+FAKE = functools.partial(FakeFsrDevice, seed=1)
+SETTINGS = AcquisitionSettings()
+CIRCUIT = FsrCircuit()
+
+
+def collect(process: AcquisitionProcess, seconds: float) -> list[AppMessage]:
+    result: list[AppMessage] = []
+    end = time.perf_counter() + seconds
+    while time.perf_counter() < end:
+        with contextlib.suppress(queue.Empty):
+            result.append(process.messages.get(timeout=0.05))
+    return result
+
+
+def samples(messages: list[AppMessage]) -> list[Sample]:
+    return [m for m in messages if isinstance(m, Sample)]
+
+
+def test_measures_and_stops_cleanly(tmp_path: Path) -> None:
+    process = AcquisitionProcess(FAKE, SETTINGS, CIRCUIT, tmp_path)
+    process.start()
+    try:
+        messages = collect(process, 3.0)  # includes the start-up time of the child
+        assert len(samples(messages)) > 20
+    finally:
+        left = process.stop()
+    assert not process.is_alive()
+    statuses = [m.status for m in left if isinstance(m, StatusChanged)]
+    assert statuses[-1] == DeviceStatus.STOPPED
+    log = log_file_path(tmp_path).read_text(encoding="utf-8")
+    assert "Acquisition process stopped" in log
+
+
+def test_no_samples_lost_while_the_gui_does_not_read(tmp_path: Path) -> None:
+    process = AcquisitionProcess(FAKE, SETTINGS, CIRCUIT, tmp_path)
+    process.start()
+    try:
+        collect(process, 2.5)  # wait until it measures
+        time.sleep(3.0)  # the "GUI" is blocked (e.g. window drag)
+        messages = collect(process, 0.5)
+    finally:
+        process.stop()
+    got = samples(messages)
+    assert len(got) >= 3.4 * 20
+    gaps = [b.t - a.t for a, b in zip(got, got[1:], strict=False)]
+    assert max(gaps) < 0.06  # no hole in the data
+
+
+def test_fake_factory_from_main_is_picklable() -> None:
+    factory = device_factory(Config(), fake=True)
+    assert isinstance(pickle.loads(pickle.dumps(factory))(), FakeFsrDevice)
+
+
+def test_real_device_is_not_there_yet() -> None:
+    with pytest.raises(NotImplementedError):
+        device_factory(Config(), fake=False)
+
+
+def test_stop_or_orphaned() -> None:
+    event = threading.Event()
+    parent_alive = True
+    signal = StopOrOrphaned(event, lambda: parent_alive)
+    assert not signal.is_set()
+    assert not signal.wait(0.01)
+    parent_alive = False
+    assert signal.is_set()
+    assert signal.wait(10.0)  # returns at once
+
+
+ORPHAN_SCRIPT = """
+import sys, time
+from pathlib import Path
+from fsr_monitor.config import AcquisitionSettings, FsrCircuit
+from fsr_monitor.devices.fake import FakeFsrDevice
+from fsr_monitor.workers.acquisition_process import AcquisitionProcess
+
+if __name__ == "__main__":
+    process = AcquisitionProcess(
+        FakeFsrDevice, AcquisitionSettings(), FsrCircuit(), Path(sys.argv[1])
+    )
+    process.start()
+    print("started", flush=True)
+    time.sleep(60)
+"""
+
+
+def test_child_stops_when_parent_is_killed(tmp_path: Path) -> None:
+    script = tmp_path / "parent.py"
+    script.write_text(ORPHAN_SCRIPT)
+    parent = subprocess.Popen(
+        [sys.executable, str(script), str(tmp_path)], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert parent.stdout is not None
+        assert parent.stdout.readline().strip() == "started"
+        log = log_file_path(tmp_path)
+        deadline = time.perf_counter() + 15.0
+        while "connected" not in (log.read_text(encoding="utf-8") if log.exists() else ""):
+            assert time.perf_counter() < deadline, "child did not start"
+            time.sleep(0.1)
+    finally:
+        parent.kill()  # like Task Manager: no clean-up in the parent
+        parent.wait()
+    deadline = time.perf_counter() + 5.0
+    while "Acquisition process stopped" not in log.read_text(encoding="utf-8"):
+        assert time.perf_counter() < deadline, "child kept running without its parent"
+        time.sleep(0.1)

@@ -86,11 +86,26 @@ class AcquisitionSettings:
 
 
 @dataclass(frozen=True)
-class PlotSettings:
-    """Time windows the user can choose and the history kept in memory.
+class YAxisSettings:
+    """Manual y-axis range slider of one plot (the "Auto" checkbox switches it off)."""
 
-    The y-axis settings per plot are added in step 4, once the plots are chosen.
-    """
+    limits: tuple[float, float]  # range of the slider
+    step: float  # handles move in steps of this; manual ranges are rounded to it
+    min_span: float  # smallest manual range, so min always stays below max
+    fmt: str  # number format of the values shown above and below the slider
+
+    def __post_init__(self) -> None:
+        if not self.limits[0] < self.limits[1]:
+            raise ValueError(f"limits must be (low, high), got {self.limits}")
+        if self.step <= 0 or self.min_span <= 0:
+            raise ValueError("step and min_span must be positive")
+        if self.min_span > self.limits[1] - self.limits[0]:
+            raise ValueError("min_span must fit within the limits")
+
+
+@dataclass(frozen=True)
+class PlotSettings:
+    """Time windows the user can choose, history kept in memory, y-axis sliders."""
 
     windows_s: tuple[float, ...] = (
         30.0,
@@ -107,6 +122,14 @@ class PlotSettings:
     )
     default_window_s: float = 300.0
     history_s: float = 6 * 3600.0  # older points are dropped from the plots (not from files)
+    # Slider limits = everything the device can report (user's wish in Baro Pressure).
+    # Voltage at A0: 0 ... 5 V (1023 / 1024 * 5 V at most).
+    voltage_axis: YAxisSettings = YAxisSettings((0.0, 5.0), step=0.01, min_span=0.01, fmt=".2f")
+    # Conductance: 0 (not touched) ... 1023 / (1 * 10 kOhm) = 102300 uS at count 1023.
+    # Typical FSR use is 0 ... a few hundred uS; the Auto y-axis fits that.
+    conductance_axis: YAxisSettings = YAxisSettings(
+        (0.0, 102_400.0), step=0.1, min_span=1.0, fmt=".1f"
+    )
 
     def __post_init__(self) -> None:
         if not self.windows_s:

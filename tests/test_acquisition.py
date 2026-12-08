@@ -99,11 +99,13 @@ def test_samples_carry_converted_values() -> None:
     for s in pressed:
         assert s.voltage_v == pytest.approx(s.adc_counts / 1024 * 5.0)
         assert s.resistance_ohm == pytest.approx(resistance_ohm(s.adc_counts, CIRCUIT))
+        assert s.conductance_us == pytest.approx(1e6 / s.resistance_ohm)
         # Without noise every raw reading is the same whole count.
         assert s.adc_counts == math.floor(true_adc_counts(s.t - WALL_OFFSET, CIRCUIT))
     for s in released:
         assert s.voltage_v == 0.0
         assert math.isnan(s.resistance_ohm)
+        assert s.conductance_us == 0.0
 
 
 def test_unplug_reconnects_and_keeps_running() -> None:

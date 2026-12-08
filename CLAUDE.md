@@ -739,6 +739,16 @@ edge of the plots is `plot_end(state, now)`):
   or calibration yet; the command queue comes back with the force calibration).
   Measured (fake device, worker in a thread, 10 s): 20.00 samples/s, timestamp gaps
   49.2–50.8 ms, 1.7 % of one CPU core (includes the fake's 1000 noisy readings/s).
+- Plots (user's decision, step 4): **Voltage (V)** and **Conductance (µS)**, both
+  linear. Conductance `G = count / ((1024 - count) * R_fix)` is 0 when not pressed
+  (no gaps, no infinities) and roughly proportional to force; it is stored in every
+  `Sample` (`conductance_us`). Left panel: voltage (+ raw count and readings),
+  resistance (Ω/kΩ/MΩ; "not pressed (open circuit)" when the count is 0),
+  conductance. Y-axis slider limits: voltage 0–5 V, conductance 0–102400 µS (count
+  1023 with 10 kΩ; typical use is 0 to a few hundred µS, so a manual range sits at
+  the bottom of the slider).
+- Step 4 has no Record/Marker buttons or close popup yet (step 6); `main` refuses to
+  start without `--fake` until the real device exists (step 8).
 - Fake device (`devices/fake.py`): a smooth 4 s press every 10 s up to 10 N, 0 in
   between; true conductance `G = 2e-5 S * F^1.1` (1 N → 50 kΩ, 10 N → ~4 kΩ), whole
   counts rounded down with 0.5 count noise, 1000 raw readings/s.
@@ -748,8 +758,6 @@ edge of the plots is `plot_end(state, now)`):
 - FSR model (e.g. Interlink 402) and expected force range? (axis ranges, calibration
   references, whether 10 kΩ is a good divider value)
 - How long do experiments last? (Excel strategy; > 1 day = one row per second)
-- Which plots and left-panel values: voltage and resistance (and conductance 1/R,
-  which is closer to linear in force)? Resistance on a log axis?
 - Firmware send rate: every `analogRead` (~9000/s, may exceed 500000 baud) or a fixed
   rate such as 1 kHz? Measure in step 8.
 - Calibration fit for force (step 5 or later): which model (e.g. power law

@@ -6,7 +6,10 @@ and the ADC (reference = Vcc) reports count = V / Vcc * 1024 (rounded down, 0 ..
 So
     V     = count / 1024 * Vcc
     R_fsr = R_fix * (Vcc - V) / V = R_fix * (1024 / count - 1)
-The resistance needs no value of Vcc: supply variations cancel.
+    G_fsr = 1 / R_fsr = count / ((1024 - count) * R_fix)
+The resistance needs no value of Vcc: supply variations cancel. The conductance is
+plotted: it is 0 when the FSR is not touched (the resistance is then unknown) and
+roughly proportional to force.
 
 Force (N) from a calibration with known weights is added later (non-linear fit).
 """
@@ -34,6 +37,17 @@ def resistance_ohm(adc_counts: float, circuit: FsrCircuit) -> float:
     return circuit.fixed_resistor_ohm * (circuit.adc_steps / adc_counts - 1.0)
 
 
+def conductance_us(adc_counts: float, circuit: FsrCircuit) -> float:
+    """FSR conductance (1 / resistance) in microsiemens; 0 when not touched.
+
+    Unknown (NaN) only at full scale (count 1024, which a 10-bit ADC cannot
+    report) or beyond, and for NaN.
+    """
+    if not 0 <= adc_counts < circuit.adc_steps:  # also catches NaN
+        return math.nan
+    return 1e6 * adc_counts / ((circuit.adc_steps - adc_counts) * circuit.fixed_resistor_ohm)
+
+
 def make_sample(t: float, reading: FsrReading, circuit: FsrCircuit) -> Sample:
     """A sample with all converted values, from a device reading."""
     return Sample(
@@ -42,4 +56,5 @@ def make_sample(t: float, reading: FsrReading, circuit: FsrCircuit) -> Sample:
         n_raw=reading.n_raw,
         voltage_v=voltage_v(reading.adc_counts, circuit),
         resistance_ohm=resistance_ohm(reading.adc_counts, circuit),
+        conductance_us=conductance_us(reading.adc_counts, circuit),
     )

@@ -27,6 +27,7 @@ class Sample:
     n_raw: int
     voltage_v: float  # voltage at A0
     resistance_ohm: float  # FSR resistance; NaN when unknown (no touch: count 0)
+    conductance_us: float  # 1 / resistance in microsiemens; 0 when not touched
 
 
 class DeviceStatus(Enum):

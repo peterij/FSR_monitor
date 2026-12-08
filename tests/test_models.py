@@ -22,7 +22,14 @@ def test_messages_survive_pickling() -> None:
     # Everything sent between processes goes through pickle.
     messages: list[object] = [
         FsrReading(adc_counts=512.3, n_raw=50),
-        Sample(t=1.7e9, adc_counts=512.3, n_raw=50, voltage_v=2.5, resistance_ohm=9987.0),
+        Sample(
+            t=1.7e9,
+            adc_counts=512.3,
+            n_raw=50,
+            voltage_v=2.5,
+            resistance_ohm=9987.0,
+            conductance_us=100.1,
+        ),
         StatusChanged(DeviceStatus.RECONNECTING, t=1.7e9, detail="no data"),
         RecordingState(RecorderStatus.RECORDING, sqlite_path="x.sqlite", start_t=1.7e9),
         StartRecording(t=1.7e9),
@@ -34,7 +41,14 @@ def test_messages_survive_pickling() -> None:
 
 
 def test_sample_with_unknown_resistance_survives_pickling() -> None:
-    sample = Sample(t=1.7e9, adc_counts=0.0, n_raw=50, voltage_v=0.0, resistance_ohm=math.nan)
+    sample = Sample(
+        t=1.7e9,
+        adc_counts=0.0,
+        n_raw=50,
+        voltage_v=0.0,
+        resistance_ohm=math.nan,
+        conductance_us=0.0,
+    )
     copy = pickle.loads(pickle.dumps(sample))
     assert math.isnan(copy.resistance_ohm)
 
