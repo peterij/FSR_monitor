@@ -10,7 +10,10 @@ The device is created *inside* the child by a picklable factory. The child stops
 when its stop event is set or when the parent process has died, so it never keeps
 the device open on its own.
 
-The recorder (a second thread in the child) is added in step 6.
+The recorder runs as a second thread in the child: recording continues while the GUI
+is blocked. Every worker message goes to the GUI and to the recorder (`Tee`). On
+stop: the acquisition loop ends first, then the recorder handles what is left in its
+inbox and closes an active recording, then the process exits.
 """
 
 import logging
@@ -18,15 +21,25 @@ import multiprocessing as mp
 import multiprocessing.queues as mpq
 import multiprocessing.synchronize as mps
 import queue
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
 from fsr_monitor.app_logging import setup_logging
-from fsr_monitor.config import AcquisitionSettings, FsrCircuit
+from fsr_monitor.config import AcquisitionSettings, FsrCircuit, RecordingSettings
 from fsr_monitor.devices.base import FsrDevice
-from fsr_monitor.models import AppMessage
-from fsr_monitor.workers.acquisition import AcquisitionWorker, StopSignal
+from fsr_monitor.keep_awake import SleepBlocker
+from fsr_monitor.models import (
+    AppMessage,
+    PlaceMarker,
+    RecordingCommand,
+    StartRecording,
+    StopRecording,
+    WorkerMessage,
+)
+from fsr_monitor.workers.acquisition import AcquisitionWorker, MessageSink, StopSignal
+from fsr_monitor.workers.recorder import Recorder, run_recorder
 
 log = logging.getLogger(__name__)
 
@@ -59,28 +72,53 @@ def _parent_alive() -> bool:
     return parent is None or parent.is_alive()
 
 
+class Tee:
+    """A message sink that puts every message into several queues."""
+
+    def __init__(self, *sinks: MessageSink) -> None:
+        self._sinks = sinks
+
+    def put(self, item: WorkerMessage, /) -> None:
+        for sink in self._sinks:
+            sink.put(item)
+
+
 def _child_main(
     device_factory: Callable[[], FsrDevice],
     settings: AcquisitionSettings,
     circuit: FsrCircuit,
+    recording: RecordingSettings,
     messages: "mpq.Queue[AppMessage]",
+    recording_commands: "mpq.Queue[RecordingCommand]",
     stop_event: mps.Event,
     data_dir: Path,
 ) -> None:
     setup_logging(data_dir)
     log.info("Acquisition process started")
+    inbox: queue.Queue[WorkerMessage] = queue.Queue()
+    recorder = Recorder(data_dir, recording, settings.sample_rate_hz, circuit, messages.put)
+    recorder_stop = threading.Event()
+    recorder_thread = threading.Thread(
+        target=run_recorder,
+        args=(recorder, inbox, recording_commands, recorder_stop, SleepBlocker().set_blocked),
+        name="recorder",
+    )
+    recorder_thread.start()
     try:
-        worker = AcquisitionWorker(device_factory(), settings, circuit, messages)
+        worker = AcquisitionWorker(device_factory(), settings, circuit, Tee(messages, inbox))
         worker.run(StopOrOrphaned(stop_event, _parent_alive))
     except Exception:
         log.exception("Acquisition process failed")
         raise
     finally:
+        # The recorder handles its remaining inbox and closes an active recording.
+        recorder_stop.set()
+        recorder_thread.join()
         log.info("Acquisition process stopped")
 
 
 class AcquisitionProcess:
-    """GUI side: start the child, read messages, stop it."""
+    """GUI side: start the child, send commands, read messages, stop it."""
 
     def __init__(
         self,
@@ -88,13 +126,24 @@ class AcquisitionProcess:
         settings: AcquisitionSettings,
         circuit: FsrCircuit,
         data_dir: Path,
+        recording: RecordingSettings | None = None,
     ) -> None:
         context = mp.get_context("spawn")
         self.messages: mpq.Queue[AppMessage] = context.Queue()
+        self.recording_commands: mpq.Queue[RecordingCommand] = context.Queue()
         self._stop_event = context.Event()
         self._process = context.Process(
             target=_child_main,
-            args=(device_factory, settings, circuit, self.messages, self._stop_event, data_dir),
+            args=(
+                device_factory,
+                settings,
+                circuit,
+                recording if recording is not None else RecordingSettings(),
+                self.messages,
+                self.recording_commands,
+                self._stop_event,
+                data_dir,
+            ),
             name="acquisition",
         )
 
@@ -107,6 +156,20 @@ class AcquisitionProcess:
 
     def is_alive(self) -> bool:
         return self._process.is_alive()
+
+    # Commands from the GUI (the gui.app.Control protocol)
+
+    def start_recording(self, t: float) -> None:
+        """Record the samples taken from `t` (the moment of the click) on."""
+        self.recording_commands.put(StartRecording(t))
+
+    def stop_recording(self, t: float) -> None:
+        """Record the samples taken before `t` (the moment of the click), then close."""
+        self.recording_commands.put(StopRecording(t))
+
+    def place_marker(self, t: float, number: int) -> None:
+        """Note "marker <number>" at `t` in the current recording."""
+        self.recording_commands.put(PlaceMarker(t, number))
 
     def stop(self, timeout_s: float = 5.0) -> list[AppMessage]:
         """Stop the child and return the messages it still sent.

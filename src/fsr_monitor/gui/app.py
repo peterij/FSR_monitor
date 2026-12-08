@@ -5,7 +5,7 @@ whole window from `GuiState` every time. There are no callbacks: a button call s
 returns True in the frame it was clicked.
 
 Only the GUI thread touches `GuiState`; data from the acquisition process arrives via
-a queue. Recording, markers and the close confirmation are added in step 6.
+a queue, commands go back through `Control`.
 """
 
 import math
@@ -23,6 +23,13 @@ from imgui_bundle import (  # hello_imgui is compiled code with a stub only
 )
 
 from fsr_monitor.config import APP_NAME, Config, YAxisSettings
+from fsr_monitor.gui.close_guard import (
+    CloseGuard,
+    cancel_window_close,
+    close_confirmation_popup,
+    close_requested,
+    on_close_request,
+)
 from fsr_monitor.gui.controls import PANEL_WIDTH_EM, controls_panel
 from fsr_monitor.gui.history import SampleHistory
 from fsr_monitor.gui.plots import (
@@ -37,13 +44,30 @@ from fsr_monitor.gui.plots import (
 )
 from fsr_monitor.gui.util import em, use_app_assets
 from fsr_monitor.gui.y_axis import PlotView, y_axis_column
-from fsr_monitor.models import AppMessage, DeviceStatus, Sample, StatusChanged
+from fsr_monitor.models import (
+    AppMessage,
+    DeviceStatus,
+    RecorderStatus,
+    RecordingState,
+    Sample,
+    StatusChanged,
+)
 
 
 class MessageSource(Protocol):
     """queue.Queue (tests) and multiprocessing.Queue (the app) both fit."""
 
     def get_nowait(self) -> AppMessage: ...
+
+
+class Control(Protocol):
+    """Commands the GUI can send; `AcquisitionProcess` provides these."""
+
+    def start_recording(self, t: float) -> None: ...
+
+    def stop_recording(self, t: float) -> None: ...
+
+    def place_marker(self, t: float, number: int) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -74,6 +98,12 @@ class GuiState:
         default_factory=lambda: {p.channel: PlotView() for p in PLOTS}
     )
     """Y-axis settings per plot, independent of each other."""
+    recording: RecordingState = field(default_factory=lambda: RecordingState(RecorderStatus.IDLE))
+    """As last reported by the recorder (in the acquisition process)."""
+    next_marker: int = 1
+    """Number of the next marker; counts on for the whole session (starts at 1)."""
+    markers: list[tuple[float, int]] = field(default_factory=list[tuple[float, int]])
+    """(t, number) of placed markers, drawn as vertical lines in all plots."""
 
 
 def make_gui_state(config: Config) -> GuiState:
@@ -94,8 +124,42 @@ def apply_message(state: GuiState, message: AppMessage) -> None:
             state.status = status
             if status != DeviceStatus.CONNECTED:
                 state.history.append_gap(t)  # break the plot line
-        case _:
-            pass  # recording states: step 6
+        case RecordingState():
+            state.recording = message
+
+
+def is_recording(state: GuiState) -> bool:
+    return state.recording.status == RecorderStatus.RECORDING
+
+
+def toggle_recording(state: GuiState, control: Control, now: float) -> None:
+    """Record button: start when idle, stop when recording (as last reported).
+
+    `now` is the moment of the click; the recorder uses it as the exact start or end
+    of the recording.
+    """
+    if is_recording(state):
+        control.stop_recording(now)
+    else:
+        control.start_recording(now)
+
+
+def place_marker(state: GuiState, control: Control, now: float) -> bool:
+    """Marker button or M key: only while recording. Returns True if placed.
+
+    `now` is the moment of the click; it is the marker's time in the recording.
+    """
+    if not is_recording(state):
+        return False
+    control.place_marker(now, state.next_marker)
+    state.markers.append((now, state.next_marker))
+    state.next_marker += 1
+    return True
+
+
+def drop_old_markers(state: GuiState, t_min: float) -> None:
+    """Forget markers older than the plot history."""
+    state.markers = [m for m in state.markers if m[0] >= t_min]
 
 
 def drain_queue(state: GuiState, messages: MessageSource) -> None:
@@ -130,22 +194,41 @@ def axis_settings(config: Config, channel: str) -> YAxisSettings:
 def run_gui(
     config: Config,
     messages: MessageSource,
+    control: Control,
     wall_clock: Callable[[], float] = time.time,
     exit_after_s: float | None = None,
 ) -> None:
-    """Open the window and run until it is closed.
+    """Open the window and run until it is closed (after confirmation).
     `exit_after_s`: close by itself (development screenshots and measurements)."""
     state = make_gui_state(config)
+    guard = CloseGuard()
     started = time.perf_counter()
 
     def frame() -> None:
         now = wall_clock()
+        # X button / Alt+F4: keep the window open and ask first.
+        if close_requested() and on_close_request(guard):
+            cancel_window_close()
         drain_queue(state, messages)
         state.history.drop_before(now - config.plots.history_s)
+        drop_old_markers(state, now - config.plots.history_s)
 
         # Left panel
         imgui.begin_child("controls", imgui.ImVec2(em(PANEL_WIDTH_EM), 0))
-        controls_panel(state.status, state.latest)
+        actions = controls_panel(
+            state.status, state.latest, state.recording, state.next_marker, now
+        )
+        if actions.toggle_recording:
+            toggle_recording(state, control, now)
+        # Marker: button, or the M key (not while typing in a text field, and not
+        # while the close popup is open).
+        m_key = (
+            imgui.is_key_pressed(imgui.Key.m, False)
+            and not imgui.get_io().want_text_input
+            and not guard.asking
+        )
+        if actions.marker or m_key:
+            place_marker(state, control, now)
         imgui.end_child()
 
         imgui.same_line()
@@ -188,12 +271,16 @@ def run_gui(
                 end,
                 window_s,
                 view.y_range,
-                color=plot.color,
+                state.markers,
+                plot.color,
             )
             imgui.pop_id()
         imgui.end_child()
 
+        close_confirmation_popup(guard, is_recording(state))
+
         if exit_after_s is not None and time.perf_counter() - started > exit_after_s:
+            guard.confirmed = True  # development: close without asking
             hello_imgui.get_runner_params().app_shall_exit = True
 
     use_app_assets()  # window/taskbar icon: assets/app_settings/icon.png

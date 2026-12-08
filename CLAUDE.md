@@ -747,8 +747,16 @@ edge of the plots is `plot_end(state, now)`):
   conductance. Y-axis slider limits: voltage 0–5 V, conductance 0–102400 µS (count
   1023 with 10 kΩ; typical use is 0 to a few hundred µS, so a manual range sits at
   the bottom of the slider).
-- Step 4 has no Record/Marker buttons or close popup yet (step 6); `main` refuses to
-  start without `--fake` until the real device exists (step 8).
+- `main` refuses to start without `--fake` until the real device exists (step 8).
+- Step 5 (calibration dialog) skipped for now: force comes later (user's decision).
+- Recording (step 6): `samples` columns `t_unix, t_elapsed, adc_counts, n_raw,
+  voltage_v, resistance_ohm, conductance_us` (NaN → NULL). Metadata: start time,
+  rate, version, the circuit (`fixed_resistor_ohm`, `supply_voltage_v`, `adc_steps`)
+  and the three formulas as text. Events: start/stop, device status, markers (no
+  zero/calibration events yet). Measured (fake device, 10 s recording through the
+  GUI with two M presses): 206 samples, 20.00/s, gaps 49.1–50.9 ms, resistance NULL
+  in exactly the 33 samples with count 0, markers at the press times, closed
+  cleanly on app exit (WAL checkpointed).
 - Fake device (`devices/fake.py`): a smooth 4 s press every 10 s up to 10 N, 0 in
   between; true conductance `G = 2e-5 S * F^1.1` (1 N → 50 kΩ, 10 N → ~4 kΩ), whole
   counts rounded down with 0.5 count noise, 1000 raw readings/s.

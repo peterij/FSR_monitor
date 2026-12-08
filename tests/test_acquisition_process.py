@@ -16,7 +16,15 @@ from fsr_monitor.app_logging import log_file_path
 from fsr_monitor.config import AcquisitionSettings, Config, FsrCircuit
 from fsr_monitor.devices.fake import FakeFsrDevice
 from fsr_monitor.main import device_factory
-from fsr_monitor.models import AppMessage, DeviceStatus, Sample, StatusChanged
+from fsr_monitor.models import (
+    AppMessage,
+    DeviceStatus,
+    RecorderStatus,
+    RecordingState,
+    Sample,
+    StatusChanged,
+)
+from fsr_monitor.storage import database
 from fsr_monitor.workers.acquisition_process import AcquisitionProcess, StopOrOrphaned
 
 FAKE = functools.partial(FakeFsrDevice, seed=1)
@@ -126,3 +134,52 @@ def test_child_stops_when_parent_is_killed(tmp_path: Path) -> None:
     while "Acquisition process stopped" not in log.read_text(encoding="utf-8"):
         assert time.perf_counter() < deadline, "child kept running without its parent"
         time.sleep(0.1)
+
+
+def recording_states(messages: list[AppMessage]) -> list[RecordingState]:
+    return [m for m in messages if isinstance(m, RecordingState)]
+
+
+def test_recording_in_the_child_process(tmp_path: Path) -> None:
+    """Start, marker and stop through the GUI's Control methods; the file holds exactly
+    the samples in [start, stop) and the marker."""
+    process = AcquisitionProcess(FAKE, SETTINGS, CIRCUIT, tmp_path)
+    process.start()
+    try:
+        collect(process, 2.5)
+        start = time.time()
+        process.start_recording(start)
+        process.place_marker(start + 0.5, 1)
+        collect(process, 2.0)
+        stop = time.time()
+        process.stop_recording(stop)
+        messages = collect(process, 1.0)
+    finally:
+        process.stop()
+    final = recording_states(messages)[-1]
+    assert final.status == RecorderStatus.IDLE and final.error is None
+    assert final.sqlite_path is not None
+    path = Path(final.sqlite_path)
+    rows = database.read_samples(path)
+    assert final.n_samples == len(rows) >= 0.9 * 20 * (stop - start)
+    assert all(start <= r[0] < stop for r in rows)
+    assert (start + 0.5, "marker 1") in database.read_events(path)
+    assert database.read_metadata(path)["fixed_resistor_ohm"] == "10000.0"
+
+
+def test_stopping_the_process_closes_an_active_recording(tmp_path: Path) -> None:
+    process = AcquisitionProcess(FAKE, SETTINGS, CIRCUIT, tmp_path)
+    process.start()
+    try:
+        collect(process, 2.5)
+        process.start_recording(time.time())
+        collect(process, 1.5)
+    finally:
+        left = process.stop()  # as on app exit: no StopRecording
+    final = recording_states(left)[-1]
+    assert final.status == RecorderStatus.IDLE and final.sqlite_path is not None
+    path = Path(final.sqlite_path)
+    assert database.read_events(path)[-1][1] == "recording stopped"
+    assert database.count_samples(path) == final.n_samples > 20
+    wal = path.with_name(path.name + "-wal")
+    assert not wal.exists() or wal.stat().st_size == 0  # closed cleanly

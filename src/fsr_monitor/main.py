@@ -56,14 +56,19 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     acquisition = AcquisitionProcess(
-        device_factory(config, args.fake), config.acquisition, config.circuit, config.data_dir
+        device_factory(config, args.fake),
+        config.acquisition,
+        config.circuit,
+        config.data_dir,
+        config.recording,
     )
     acquisition.start()
     try:
-        run_gui(config, acquisition.messages, exit_after_s=args.exit_after)
+        run_gui(config, acquisition.messages, acquisition, exit_after_s=args.exit_after)
     except Exception:
         log.exception("Unexpected error; see %s", log_file_path(config.data_dir))
         raise
     finally:
+        # Also closes an active recording cleanly (inside the acquisition process).
         acquisition.stop()
         log.info("%s closed", APP_ID)

@@ -5,6 +5,7 @@ import queue
 
 import numpy as np
 import pytest
+from fake_control import FakeControl
 
 from fsr_monitor.config import Config
 from fsr_monitor.gui.app import (
@@ -13,11 +14,22 @@ from fsr_monitor.gui.app import (
     apply_message,
     axis_settings,
     drain_queue,
+    drop_old_markers,
     make_gui_state,
+    place_marker,
     plot_height,
     plot_title,
+    toggle_recording,
 )
-from fsr_monitor.gui.controls import format_or_dash, format_resistance, panel_values
+from fsr_monitor.gui.controls import (
+    format_elapsed,
+    format_or_dash,
+    format_resistance,
+    marker_button_label,
+    panel_values,
+    record_button_label,
+    recording_info,
+)
 from fsr_monitor.gui.plots import (
     SliderState,
     format_duration,
@@ -42,6 +54,10 @@ from fsr_monitor.models import (
 
 NOW = 1_764_763_200.0  # a realistic Unix time
 WINDOW = 300.0
+IDLE = RecordingState(RecorderStatus.IDLE)
+RECORDING = RecordingState(
+    RecorderStatus.RECORDING, "C:/data/recording_2025-12-03_13-00-00.sqlite", NOW - 75, 1500
+)
 
 
 def sample(t: float, counts: float = 512.0) -> Sample:
@@ -74,12 +90,13 @@ def test_apply_messages() -> None:
     state = new_state()
     apply_message(state, StatusChanged(DeviceStatus.CONNECTED, NOW))
     apply_message(state, sample(NOW, counts=512.0))
-    apply_message(state, RecordingState(RecorderStatus.IDLE))  # ignored until step 6
+    apply_message(state, RECORDING)
     assert state.status == DeviceStatus.CONNECTED
     assert list(state.history.t) == [NOW]
     assert list(state.history.values("voltage_v")) == [2.5]
     assert list(state.history.values("conductance_us")) == pytest.approx([100.0])
     assert state.latest == sample(NOW, counts=512.0)
+    assert state.recording == RECORDING
 
 
 def test_disconnect_breaks_the_plot_line() -> None:
@@ -171,6 +188,95 @@ def test_panel_values_dashes_when_not_connected_or_no_data() -> None:
         assert values.resistance == "-- kΩ"
         assert values.resistance_note == ""  # unknown, not "not pressed"
         assert values.conductance == "-- µS"
+
+
+# --- recording -----------------------------------------------------------------------
+
+
+def test_record_button_starts_and_stops_at_the_click_time() -> None:
+    state = new_state()
+    control = FakeControl()
+    assert record_button_label(state.recording) == "Start recording"
+    toggle_recording(state, control, NOW)
+    assert control.calls == [("start", NOW)]
+    apply_message(state, RECORDING)  # the recorder reports that it started
+    assert record_button_label(state.recording) == "Stop recording"
+    toggle_recording(state, control, NOW + 10)
+    assert control.calls[-1] == ("stop", NOW + 10)
+
+
+def test_recording_state_message_enables_markers() -> None:
+    state = new_state()
+    control = FakeControl()
+    apply_message(state, RECORDING)
+    assert place_marker(state, control, NOW)
+    apply_message(state, RecordingState(RecorderStatus.IDLE, RECORDING.sqlite_path, NOW, 9))
+    assert not place_marker(state, control, NOW + 1)
+
+
+def test_format_elapsed() -> None:
+    assert format_elapsed(0) == "00:00:00"
+    assert format_elapsed(75.9) == "00:01:15"
+    assert format_elapsed(3 * 3600 + 5) == "03:00:05"
+    assert format_elapsed(-1) == "00:00:00"
+
+
+def test_recording_info_lines() -> None:
+    assert recording_info(IDLE, NOW) == []
+    assert recording_info(RECORDING, NOW) == [
+        "Recording  00:01:15",
+        "1500 samples written",
+        "File: recording_2025-12-03_13-00-00.sqlite",
+    ]
+    done = RecordingState(RecorderStatus.IDLE, RECORDING.sqlite_path, NOW - 75, 1500)
+    assert recording_info(done, NOW) == [
+        "Recorded: recording_2025-12-03_13-00-00.sqlite",
+        "1500 samples",
+    ]
+    failed = RecordingState(RecorderStatus.IDLE, RECORDING.sqlite_path, NOW, 20, "disk full")
+    assert recording_info(failed, NOW) == []  # the error is shown in red instead
+
+
+# --- markers ---------------------------------------------------------------------------
+
+
+def test_marker_only_while_recording() -> None:
+    state = new_state()
+    control = FakeControl()
+    assert place_marker(state, control, NOW) is False  # idle: nothing happens
+    assert control.calls == [] and state.markers == [] and state.next_marker == 1
+
+
+def test_markers_count_up_from_1() -> None:
+    state = new_state()
+    control = FakeControl()
+    state.recording = RECORDING
+    assert marker_button_label(state.next_marker) == "Marker 1"
+    assert place_marker(state, control, NOW)
+    assert place_marker(state, control, NOW + 5)
+    assert control.calls == [("marker 1", NOW), ("marker 2", NOW + 5)]
+    assert state.markers == [(NOW, 1), (NOW + 5, 2)]
+    assert marker_button_label(state.next_marker) == "Marker 3"
+
+
+def test_marker_numbers_continue_in_the_next_recording() -> None:
+    """The counter starts at 1 when the program starts and counts on for the session."""
+    state = new_state()
+    control = FakeControl()
+    state.recording = RECORDING
+    place_marker(state, control, NOW)
+    place_marker(state, control, NOW + 1)
+    state.recording = IDLE
+    state.recording = RECORDING
+    place_marker(state, control, NOW + 61)
+    assert control.calls[-1] == ("marker 3", NOW + 61)
+
+
+def test_old_markers_are_dropped_with_the_history() -> None:
+    state = new_state()
+    state.markers = [(NOW - 7000, 1), (NOW - 100, 2)]
+    drop_old_markers(state, NOW - 3600)
+    assert state.markers == [(NOW - 100, 2)]
 
 
 # --- slider, window selector, plotting, marker labels --------------------------------
