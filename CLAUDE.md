@@ -782,6 +782,12 @@ edge of the plots is `plot_end(state, now)`):
   (needs a constant weight, not a hand). Hand presses use only ~1/3 of the ADC
   range: a larger fixed resistor would give more resolution at light force;
   decide with the FSR model and force range (calibration).
+- Desktop shortcut (step 9): `scripts/create_shortcut.ps1` (from Baro Pressure,
+  names changed) → "FSR Monitor.lnk": target `.venv\Scripts\fsr-monitor-gui.exe`,
+  Start in = project folder, icon `src\fsr_monitor\assets\letis.ico`. Tested
+  with `-Folder` into a scratch folder (target, start-in and icon checked). Lab
+  checklist (user): unplug/replug in the app, sleep/lid close and reopen, a long
+  (~3 h) recording, laptop power settings.
 - Step 5 (calibration dialog) skipped for now: force comes later (user's decision).
 - Recording (step 6): `samples` columns `t_unix, t_elapsed, adc_counts, n_raw,
   voltage_v, resistance_ohm, conductance_us` (NaN → NULL). Metadata: start time,
