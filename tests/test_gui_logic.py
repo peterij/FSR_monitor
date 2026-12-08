@@ -2,6 +2,7 @@
 
 import math
 import queue
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -22,6 +23,7 @@ from fsr_monitor.gui.app import (
     toggle_recording,
 )
 from fsr_monitor.gui.controls import (
+    export_info,
     format_elapsed,
     format_or_dash,
     format_resistance,
@@ -46,6 +48,8 @@ from fsr_monitor.gui.plots import (
 from fsr_monitor.models import (
     AppMessage,
     DeviceStatus,
+    ExportState,
+    ExportStatus,
     RecorderStatus,
     RecordingState,
     Sample,
@@ -235,6 +239,44 @@ def test_recording_info_lines() -> None:
     ]
     failed = RecordingState(RecorderStatus.IDLE, RECORDING.sqlite_path, NOW, 20, "disk full")
     assert recording_info(failed, NOW) == []  # the error is shown in red instead
+
+
+# --- Excel export ----------------------------------------------------------------------
+
+
+def test_finished_recording_is_queued_for_export() -> None:
+    state = new_state()
+    apply_message(state, RECORDING)
+    assert state.pending_exports == []
+    done = RecordingState(RecorderStatus.IDLE, RECORDING.sqlite_path, NOW - 75, 1500)
+    apply_message(state, done)
+    assert state.pending_exports == [Path("C:/data/recording_2025-12-03_13-00-00.sqlite")]
+    failed_start = RecordingState(RecorderStatus.IDLE, error="Could not start: disk full")
+    apply_message(state, failed_start)
+    assert len(state.pending_exports) == 1  # nothing to export
+
+
+def test_export_info() -> None:
+    sqlite = Path("C:/data/recording_2025-12-03_13-00-00.sqlite")
+    xlsx = sqlite.with_suffix(".xlsx")
+    assert export_info(None) is None
+    assert export_info(ExportStatus(ExportState.RUNNING, sqlite, xlsx)) == (
+        "Exporting to Excel...",
+        False,
+    )
+    assert export_info(ExportStatus(ExportState.DONE, sqlite, xlsx)) == (
+        "Saved: recording_2025-12-03_13-00-00.xlsx",
+        False,
+    )
+    text, is_error = export_info(ExportStatus(ExportState.DONE, sqlite, xlsx, averaged=True)) or (
+        "",
+        True,
+    )
+    assert "one row per second" in text and not is_error
+    assert export_info(ExportStatus(ExportState.FAILED, sqlite, xlsx, "disk full")) == (
+        "Excel export failed: disk full",
+        True,
+    )
 
 
 # --- markers ---------------------------------------------------------------------------

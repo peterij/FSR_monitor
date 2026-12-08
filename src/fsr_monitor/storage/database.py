@@ -162,6 +162,62 @@ def read_events(path: Path) -> list[tuple[float, str]]:
     return [(float(t), str(m)) for t, m in rows]
 
 
+def recording_duration_s(path: Path) -> float:
+    """Elapsed time of the last sample (0 for an empty recording)."""
+    with _open_existing(path) as conn:
+        return float(conn.execute("SELECT COALESCE(MAX(t_elapsed), 0) FROM samples").fetchone()[0])
+
+
+IntervalRow = tuple[
+    int, float | None, float | None, float | None, float | None, float | None, float | None,
+    float, int,
+]  # fmt: skip
+"""(interval index k, voltage mean, voltage min, voltage max, conductance mean,
+conductance min, conductance max, ADC count mean, number of samples). Interval k
+covers elapsed time [k * interval_s, (k + 1) * interval_s). A value is None if it is
+unknown in the whole interval (NULL values are ignored by AVG/MIN/MAX)."""
+
+_INTERVAL_KEY = "CAST(t_elapsed / ? AS INTEGER)"  # t_elapsed >= 0, so this is floor()
+
+
+def count_intervals(path: Path, interval_s: float) -> int:
+    """Number of intervals that contain at least one sample."""
+    with _open_existing(path) as conn:
+        row = conn.execute(
+            f"SELECT COUNT(DISTINCT {_INTERVAL_KEY}) FROM samples", (interval_s,)
+        ).fetchone()
+    return int(row[0])
+
+
+def iter_interval_stats(path: Path, interval_s: float) -> Iterator[IntervalRow]:
+    """Mean / min / max per interval, computed by SQLite (the samples are untouched).
+
+    Intervals without any sample (e.g. while the device was disconnected) are absent.
+    """
+    query = (
+        f"SELECT {_INTERVAL_KEY} AS k, AVG(voltage_v), MIN(voltage_v), MAX(voltage_v), "
+        "AVG(conductance_us), MIN(conductance_us), MAX(conductance_us), AVG(adc_counts), "
+        "COUNT(*) FROM samples GROUP BY k ORDER BY k"
+    )
+    with _open_existing(path) as conn:
+        for r in conn.execute(query, (interval_s,)):
+            yield (
+                int(r[0]),
+                _float_or_none(r[1]),
+                _float_or_none(r[2]),
+                _float_or_none(r[3]),
+                _float_or_none(r[4]),
+                _float_or_none(r[5]),
+                _float_or_none(r[6]),
+                float(r[7]),
+                int(r[8]),
+            )
+
+
+def _float_or_none(value: float | None) -> float | None:
+    return None if value is None else float(value)
+
+
 def _open_existing(path: Path) -> "closing[sqlite3.Connection]":
     """`with _open_existing(path) as conn`: the connection is always closed again.
 

@@ -1,6 +1,5 @@
-"""Left panel: device status, current values, Record and Marker buttons and the
-recording status (layout of Pressure Monitor). The export status follows in step 7.
-"""
+"""Left panel: device status, current values, Record and Marker buttons, recording
+and Excel export status (layout of Pressure Monitor)."""
 
 import math
 from dataclasses import dataclass
@@ -8,7 +7,14 @@ from pathlib import Path
 
 from imgui_bundle import imgui
 
-from fsr_monitor.models import DeviceStatus, RecorderStatus, RecordingState, Sample
+from fsr_monitor.models import (
+    DeviceStatus,
+    ExportState,
+    ExportStatus,
+    RecorderStatus,
+    RecordingState,
+    Sample,
+)
 
 STATUS_TEXT = {
     None: "Connecting...",
@@ -124,6 +130,20 @@ def recording_info(state: RecordingState, now: float) -> list[str]:
     return []
 
 
+def export_info(status: ExportStatus | None) -> tuple[str, bool] | None:
+    """(text, is_error) for the Excel export of the last recording, or None."""
+    if status is None:
+        return None
+    match status.state:
+        case ExportState.RUNNING:
+            return "Exporting to Excel...", False
+        case ExportState.DONE:
+            note = " (one row per second; all samples are in the .sqlite file)"
+            return f"Saved: {status.xlsx_path.name}" + (note if status.averaged else ""), False
+        case ExportState.FAILED:
+            return f"Excel export failed: {status.error}", True
+
+
 def marker_button_label(next_marker: int) -> str:
     return f"Marker {next_marker}"
 
@@ -135,6 +155,7 @@ def controls_panel(
     status: DeviceStatus | None,
     latest: Sample | None,
     recording: RecordingState,
+    export: ExportStatus | None,
     next_marker: int,
     now: float,
 ) -> PanelActions:
@@ -182,5 +203,15 @@ def controls_panel(
         imgui.push_style_color(imgui.Col_.text, RED)
         imgui.text_wrapped(recording.error)
         imgui.pop_style_color()
+
+    info = export_info(export)
+    if info is not None:
+        text, is_error = info
+        imgui.spacing()
+        if is_error:
+            imgui.push_style_color(imgui.Col_.text, RED)
+        imgui.text_wrapped(text)
+        if is_error:
+            imgui.pop_style_color()
 
     return PanelActions(toggle_recording=record_clicked, marker=marker_clicked)

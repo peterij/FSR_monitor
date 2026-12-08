@@ -757,6 +757,18 @@ edge of the plots is `plot_end(state, now)`):
   GUI with two M presses): 206 samples, 20.00/s, gaps 49.1–50.9 ms, resistance NULL
   in exactly the 33 samples with count 0, markers at the press times, closed
   cleanly on app exit (WAL checkpointed).
+- Excel (step 7): "Data" = Date-time, Elapsed, Voltage (V), Resistance (Ω; empty
+  when not pressed), Conductance (µS), ADC (counts), Raw readings. Longer than one
+  day (standard; experiments last ~3 h, user 2026-12-08, so every sample): one row per second with mean/
+  min/max of voltage and conductance, mean ADC count, samples (no resistance: a
+  mean of resistances with gaps means little; use 1/conductance). Measured
+  (synthetic fake-FSR data): 3 h = 216,000 samples → `.sqlite` 8.9 MB, `.xlsx`
+  8.9 MB, one sheet, export 32 s; 3 days = 5.18 M samples → `.sqlite` 216 MB,
+  averaged 259,200 rows, `.xlsx` 10.7 MB, export 94 s. Checked in the GUI: Stop →
+  "Saved: <file>.xlsx" appears by itself.
+- Found: a scratch script named `inspect.py` next to a script shadowed Python's
+  `inspect` module (Python puts the script's folder first on the path). Never name
+  helper scripts after standard modules.
 - Fake device (`devices/fake.py`): a smooth 4 s press every 10 s up to 10 N, 0 in
   between; true conductance `G = 2e-5 S * F^1.1` (1 N → 50 kΩ, 10 N → ~4 kΩ), whole
   counts rounded down with 0.5 count noise, 1000 raw readings/s.
@@ -765,7 +777,6 @@ edge of the plots is `plot_end(state, now)`):
 
 - FSR model (e.g. Interlink 402) and expected force range? (axis ranges, calibration
   references, whether 10 kΩ is a good divider value)
-- How long do experiments last? (Excel strategy; > 1 day = one row per second)
 - Firmware send rate: every `analogRead` (~9000/s, may exceed 500000 baud) or a fixed
   rate such as 1 kHz? Measure in step 8.
 - Calibration fit for force (step 5 or later): which model (e.g. power law

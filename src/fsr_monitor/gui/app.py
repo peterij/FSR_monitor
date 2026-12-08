@@ -13,6 +13,7 @@ import queue
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Protocol
 
 from imgui_bundle import (  # hello_imgui is compiled code with a stub only
@@ -47,10 +48,12 @@ from fsr_monitor.gui.y_axis import PlotView, y_axis_column
 from fsr_monitor.models import (
     AppMessage,
     DeviceStatus,
+    ExportStatus,
     RecorderStatus,
     RecordingState,
     Sample,
     StatusChanged,
+    finished_recordings,
 )
 
 
@@ -68,6 +71,14 @@ class Control(Protocol):
     def stop_recording(self, t: float) -> None: ...
 
     def place_marker(self, t: float, number: int) -> None: ...
+
+
+class Exporter(Protocol):
+    """Runs Excel exports in the background; `BackgroundExporter` provides these."""
+
+    def submit(self, sqlite_path: Path) -> None: ...
+
+    def latest(self) -> ExportStatus | None: ...
 
 
 @dataclass(frozen=True)
@@ -100,6 +111,8 @@ class GuiState:
     """Y-axis settings per plot, independent of each other."""
     recording: RecordingState = field(default_factory=lambda: RecordingState(RecorderStatus.IDLE))
     """As last reported by the recorder (in the acquisition process)."""
+    pending_exports: list[Path] = field(default_factory=list[Path])
+    """Recordings that ended and still have to be handed to the exporter."""
     next_marker: int = 1
     """Number of the next marker; counts on for the whole session (starts at 1)."""
     markers: list[tuple[float, int]] = field(default_factory=list[tuple[float, int]])
@@ -126,6 +139,7 @@ def apply_message(state: GuiState, message: AppMessage) -> None:
                 state.history.append_gap(t)  # break the plot line
         case RecordingState():
             state.recording = message
+            state.pending_exports.extend(finished_recordings([message]))
 
 
 def is_recording(state: GuiState) -> bool:
@@ -195,6 +209,7 @@ def run_gui(
     config: Config,
     messages: MessageSource,
     control: Control,
+    exporter: Exporter,
     wall_clock: Callable[[], float] = time.time,
     exit_after_s: float | None = None,
 ) -> None:
@@ -210,13 +225,21 @@ def run_gui(
         if close_requested() and on_close_request(guard):
             cancel_window_close()
         drain_queue(state, messages)
+        for sqlite_path in state.pending_exports:  # a recording ended: export it
+            exporter.submit(sqlite_path)
+        state.pending_exports.clear()
         state.history.drop_before(now - config.plots.history_s)
         drop_old_markers(state, now - config.plots.history_s)
 
         # Left panel
         imgui.begin_child("controls", imgui.ImVec2(em(PANEL_WIDTH_EM), 0))
         actions = controls_panel(
-            state.status, state.latest, state.recording, state.next_marker, now
+            state.status,
+            state.latest,
+            state.recording,
+            exporter.latest(),
+            state.next_marker,
+            now,
         )
         if actions.toggle_recording:
             toggle_recording(state, control, now)

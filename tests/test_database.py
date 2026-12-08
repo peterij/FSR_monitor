@@ -110,3 +110,30 @@ def test_check_is_recording(tmp_path: Path) -> None:
     text.write_text("not a database at all, just some text that is long enough" * 20)
     with pytest.raises(ValueError, match="not a recording"):
         database.check_is_recording(text)
+
+
+def test_interval_stats_mean_min_max_count_and_gaps(tmp_path: Path) -> None:
+    path = tmp_path / "r.sqlite"
+    conn = database.open_database(path)
+    # (t_unix, t_elapsed, counts, n_raw, voltage, resistance, conductance); none in second 2
+    rows: list[database.SampleRow] = [
+        (1000.0, 0.0, 100.0, 50, 1.0, 1e4, 10.0),
+        (1000.5, 0.5, 300.0, 50, 3.0, 5e3, 30.0),
+        (1001.0, 1.0, 0.0, 50, math.nan, math.nan, math.nan),
+        (1003.2, 3.2, 200.0, 50, 2.0, 1e4, 20.0),
+    ]
+    database.insert_samples(conn, rows)
+    database.close_database(conn)
+    assert database.recording_duration_s(path) == 3.2
+    assert database.count_intervals(path, 1.0) == 3
+    stats = list(database.iter_interval_stats(path, 1.0))
+    assert stats[0] == (0, 2.0, 1.0, 3.0, 20.0, 10.0, 30.0, 200.0, 2)
+    assert stats[1] == (1, None, None, None, None, None, None, 0.0, 1)
+    assert stats[2] == (3, 2.0, 2.0, 2.0, 20.0, 20.0, 20.0, 200.0, 1)
+
+
+def test_duration_of_empty_recording_is_zero(tmp_path: Path) -> None:
+    path = tmp_path / "r.sqlite"
+    database.close_database(database.open_database(path))
+    assert database.recording_duration_s(path) == 0.0
+    assert database.count_intervals(path, 1.0) == 0

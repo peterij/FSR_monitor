@@ -15,7 +15,9 @@ from fsr_monitor.config import APP_ID, Config
 from fsr_monitor.devices.base import FsrDevice
 from fsr_monitor.devices.fake import FakeFsrDevice
 from fsr_monitor.gui.app import run_gui
+from fsr_monitor.models import finished_recordings
 from fsr_monitor.workers.acquisition_process import AcquisitionProcess
+from fsr_monitor.workers.exporter import BackgroundExporter
 
 log = logging.getLogger(__name__)
 
@@ -62,13 +64,21 @@ def main(argv: list[str] | None = None) -> None:
         config.data_dir,
         config.recording,
     )
+    exporter = BackgroundExporter()
     acquisition.start()
     try:
-        run_gui(config, acquisition.messages, acquisition, exit_after_s=args.exit_after)
+        run_gui(config, acquisition.messages, acquisition, exporter, exit_after_s=args.exit_after)
     except Exception:
         log.exception("Unexpected error; see %s", log_file_path(config.data_dir))
         raise
     finally:
         # Also closes an active recording cleanly (inside the acquisition process).
-        acquisition.stop()
+        # Messages the GUI did not see any more may report a recording that just
+        # ended: export it too, and wait for all exports before exiting.
+        leftover = acquisition.stop()
+        for sqlite_path in finished_recordings(leftover):
+            exporter.submit(sqlite_path)
+        if exporter.busy:
+            log.info("Exporting the last recording to Excel, please wait...")
+        exporter.shutdown()
         log.info("%s closed", APP_ID)
