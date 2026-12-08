@@ -735,6 +735,10 @@ edge of the plots is `plot_end(state, now)`):
   later if the calibration shows it matters).
 - No Zero (tare) yet (step 2 decision): voltage and resistance have a natural zero;
   a zero only matters for force and comes with the force calibration.
+- Acquisition worker (step 3): copied from Baro Pressure, without commands (no zero
+  or calibration yet; the command queue comes back with the force calibration).
+  Measured (fake device, worker in a thread, 10 s): 20.00 samples/s, timestamp gaps
+  49.2–50.8 ms, 1.7 % of one CPU core (includes the fake's 1000 noisy readings/s).
 - Fake device (`devices/fake.py`): a smooth 4 s press every 10 s up to 10 N, 0 in
   between; true conductance `G = 2e-5 S * F^1.1` (1 N → 50 kΩ, 10 N → ~4 kΩ), whole
   counts rounded down with 0.5 count noise, 1000 raw readings/s.
